@@ -52,6 +52,9 @@ const LS = { get(k){try{return localStorage.getItem(k)}catch(e){return null}}, s
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',3200)}
 
 let U=null,P=null,DIS={},CHAL='',PROG={},tab='home',mode='login';
+let MISSED=[],LOG=[];
+const PUBLIC_URL=''; // après hébergement, mettez ici l'adresse de votre site (ex. 'https://monsite.netlify.app')
+const SHARE_URL=PUBLIC_URL||(location.protocol.startsWith('http')?location.origin+location.pathname:'');
 let D=null,LV=null,ST=null,ci=0,Q=[],qi=0,sc=0,sel=[],done=false,missed=[],cst=0,ssel=[],rate=0;
 
 const DEFAULT_CHAL='Cette semaine : faites mesurer votre tension ou dormez sous moustiquaire !';
@@ -67,7 +70,7 @@ async function setUser(u){
   U=u;
   const {data}=await sb.from('profiles').select('*').eq('id',u.id).single();
   P=data||{pseudo:'Étudiant',is_admin:false};
-  await Promise.all([loadContent(),loadProgress()]);
+  await Promise.all([loadContent(),loadProgress(),loadMissed()]);
   tab='home';D=null;render();
 }
 async function loadContent(){
@@ -134,12 +137,12 @@ function render(){
 function homeView(){
   const ids=Object.keys(DIS);
   view(nav()+`<div class="hero"><h3>Défi de la semaine</h3><p>${esc(CHAL)}</p></div>
-  <div class="card"><h2>Choisissez une maladie</h2>${ids.length?`<div class="grid g3">${ids.map(i=>`<button class="s" onclick="pickDisease('${esc(i)}')" style="min-height:70px">${esc(DIS[i].name)}${PROG[i]&&PROG[i].done?'<br><span class="sm">✓ terminé</span>':PROG[i]?`<br><span class="sm">meilleur : ${PROG[i].best}/${PROG[i].total}</span>`:''}</button>`).join('')}</div>`:'<p>Aucun contenu pour l’instant. Un administrateur doit importer les données.</p>'}</div>`);
+  ${revCard()}<div class="card"><h2>Choisissez une maladie</h2>${ids.length?`<div class="grid g3">${ids.map(i=>`<button class="s" onclick="pickDisease('${esc(i)}')" style="min-height:70px">${esc(DIS[i].name)}${PROG[i]&&PROG[i].done?'<br><span class="sm">✓ terminé</span>':PROG[i]?`<br><span class="sm">meilleur : ${PROG[i].best}/${PROG[i].total}</span>`:''}</button>`).join('')}</div>`:'<p>Aucun contenu pour l’instant. Un administrateur doit importer les données.</p>'}</div>${badgeCard()}`);
 }
 function pickDisease(id){D=DIS[id];LV=null;levelView()}
 function levelView(){
   const L=[['Je ne sais rien','Notions de base et glossaire d’abord.'],['J’en ai entendu parler','Cartes essentielles, puis un quiz simple.'],['J’ai quelques notions','Parcours complet, quiz mixte.'],['Niveau moyen','Cartes plus courtes, questions plus fines.'],['Je sais tout','Scénarios, choix multiples et questions ouvertes.']];
-  view(nav()+`<div class="card"><h2>Votre niveau sur ${esc(D.name)}</h2><p>Où en êtes-vous ? Le parcours s’ajuste.</p>${L.map((l,i)=>`<button class="opt ${LV===i?'sel':''}" onclick="LV=${i};levelView()"><strong>${l[0]}</strong><br><span class="sm" style="color:var(--m)">${l[1]}</span></button>`).join('')}
+  view(nav()+`<div class="card"><h2>Votre niveau sur ${esc(D.name)}</h2><p>Où en êtes-vous ? Le parcours s’ajuste.</p>${audioBar()}${L.map((l,i)=>`<button class="opt ${LV===i?'sel':''}" onclick="LV=${i};levelView()"><strong>${l[0]}</strong><br><span class="sm" style="color:var(--m)">${l[1]}</span></button>`).join('')}
   <button class="w" ${LV===null?'disabled':''} onclick="afterLevel()">Continuer</button><button class="s w" onclick="go('home')">← Retour</button></div>`);
 }
 function afterLevel(){
@@ -154,7 +157,7 @@ function basicsView(){
   view(nav()+`<div class="card"><h2>On commence par les bases</h2><p>Parcourez d’abord ces notions essentielles.</p>${(first.flashcards||[]).slice(0,3).map(f=>`<div class="note"><strong>${esc(f.title)}</strong><br>${esc(f.content)}</div>`).join('')}<button class="w" onclick="studentsView()">Continuer vers les exposés</button></div>`);
 }
 function studentsView(){
-  view(nav()+`<div class="card"><h2>Choisissez un exposé</h2><div class="grid g3">${D.students.map((s,i)=>`<button class="s" style="min-height:90px;text-align:left" onclick="openStudent(${i})"><strong>${esc(s.name)}</strong><br><span class="sm">${esc(s.theme)}</span></button>`).join('')}</div><button class="s w" onclick="go('home')">← Autre maladie</button></div>`);
+  view(nav()+`<div class="card"><h2>Choisissez un exposé</h2>${audioBar()}<div class="grid g3">${D.students.map((s,i)=>`<button class="s" style="min-height:90px;text-align:left" onclick="openStudent(${i})"><strong>${esc(s.name)}</strong><br><span class="sm">${esc(s.theme)}</span></button>`).join('')}</div><button class="s w" onclick="go('home')">← Autre maladie</button></div>`);
 }
 function openStudent(i){ST=D.students[i];ci=0;fcView()}
 function fcView(){
@@ -171,7 +174,7 @@ function speak(){
 }
 
 // ---------- Quiz ----------
-function startQuiz(list){Q=list.slice();if(!Q.length)return toast('Aucune question.');qi=0;sc=0;missed=[];quizView()}
+function startQuiz(list){Q=list.map(q=>({...q,_d:q._d||D.id}));if(!Q.length)return toast('Aucune question.');qi=0;sc=0;missed=[];LOG=[];quizView()}
 const cIdx=q=>q.type==='multi'?q.correct:q.type==='tf'?[q.correct===true?0:1]:[q.correct];
 function quizView(){
   const q=Q[qi],t=q.type||'single',opts=t==='tf'?['Vrai','Faux']:q.options;sel=[];done=false;
@@ -189,7 +192,7 @@ function pick(i){
 function validate(){
   if(done){qi++;return qi>=Q.length?resultView():quizView()}
   const q=Q[qi],c=cIdx(q),ok=[...c].sort().join()===[...sel].sort().join();done=true;
-  if(ok)sc++;else missed.push(q);
+  if(ok)sc++;else missed.push(q);LOG.push({q,ok});
   document.querySelectorAll('#opts .opt').forEach(b=>{const i=+b.dataset.i;b.disabled=true;
     if(c.includes(i)){b.classList.add('ok');b.textContent='✓ '+b.textContent}else if(sel.includes(i)){b.classList.add('ko');b.textContent='✗ '+b.textContent}});
   $('#fb').innerHTML=`<div class="note"><strong>${ok?'Bonne réponse !':'Pas tout à fait.'}</strong><br>${esc(q.explain||q.hint||'Les bonnes réponses sont en vert.')}</div>`;
@@ -197,20 +200,52 @@ function validate(){
 }
 async function resultView(){
   const tot=Q.length,pct=Math.round(sc/tot*100);
-  const prev=PROG[D.id];
+  await saveLog();if(Q.rev&&!missed.length)LS.set('rev','1');
+  const prev=D?PROG[D.id]:null;
   if(!(prev&&prev.best>=sc&&prev.total===tot)&&!Q.retry){
     const row={user_id:U.id,disease:D.id,best:Math.max(sc,prev&&prev.total===tot?prev.best:0),total:tot,done:prev?prev.done:false,updated_at:new Date().toISOString()};
     const {error}=await sb.from('progress').upsert(row);if(!error)PROG[D.id]=row;
   }
   const msg=pct>=90?'Excellent !':pct>=70?'Très bien !':pct>=50?'Pas mal, relisez les cartes.':'On apprend ensemble : reprenez l’exposé.';
   view(nav()+`<div class="card c"><h2>${msg}</h2><p style="font-size:2.2rem;font-weight:800;color:var(--p)">${sc}/${tot}</p>
-  ${missed.length?`<button class="s w" onclick="Q=missed.slice();Q.retry=true;qi=0;sc=0;missed=[];quizView()">Rejouer mes ${missed.length} erreur(s)</button>`:''}
+  ${missed.length?`<button class="s w" onclick="Q=missed.slice();Q.retry=true;qi=0;sc=0;missed=[];LOG=[];quizView()">Rejouer mes ${missed.length} erreur(s)</button>`:''}
   <div class="row" style="margin-top:.5rem"><button class="s" onclick="share()">WhatsApp</button></div>
-  <button class="w" onclick="cst=0;constatView()">Voir le constat</button></div>`);
+  ${Q.rev?`<button class="w" onclick="go('home')">Retour à l’accueil</button>`:'<button class="w" onclick="cst=0;constatView()">Voir le constat</button>'}</div>`);
 }
-function share(){
-  const t=`J’ai obtenu ${sc}/${Q.length} sur ${D.name} — Santé Éduc`;window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank','noopener');
+const hk=q=>{let h=0;for(const c of q._d+q.q)h=(h*31+c.charCodeAt(0))|0;return (h>>>0).toString(36)};
+async function loadMissed(){const {data}=await sb.from('missed').select('*');MISSED=data||[]}
+async function saveLog(){
+  if(!LOG.length)return;const L=LOG;LOG=[];
+  const due=new Date(Date.now()+864e5).toISOString().slice(0,10),mk=q=>{const {_d,...r}=q;return r};
+  await sb.from('attempts').insert(L.map(l=>({disease:l.q._d,qkey:hk(l.q),qtext:l.q.q,ok:l.ok})));
+  const bad=L.filter(l=>!l.ok);
+  if(bad.length)await sb.from('missed').upsert(bad.map(l=>({user_id:U.id,disease:l.q._d,qkey:hk(l.q),q:mk(l.q),due})));
+  if(Q.rev||Q.retry){const g=L.filter(l=>l.ok);if(g.length)await sb.from('missed').delete().in('qkey',g.map(l=>hk(l.q)))}
+  await loadMissed();
 }
+function revCard(){
+  if(!MISSED.length)return '';const t=new Date().toISOString().slice(0,10),n=MISSED.filter(m=>m.due<=t).length;
+  return `<div class="card"><h2>À réviser</h2><p class="t">${n?n+' question(s) à rejouer aujourd’hui.':'Rien à réviser aujourd’hui.'} (${MISSED.length} en mémoire)</p><button class="w" ${n?'':'disabled'} onclick="startRev()">Réviser mes erreurs</button></div>`;
+}
+function startRev(){
+  const t=new Date().toISOString().slice(0,10),l=MISSED.filter(m=>m.due<=t).map(m=>({...m.q,_d:m.disease}));
+  if(!l.length)return toast('Rien à réviser aujourd’hui.');
+  D=null;Q=l;Q.rev=true;Q.retry=true;LOG=[];qi=0;sc=0;missed=[];quizView();
+}
+function badgeCard(){
+  const v=Object.values(PROG),ids=Object.keys(DIS);
+  const B=[['🌱','Premier pas','Terminer une maladie',v.some(p=>p.done)],['🎯','Sans faute','100 % à un quiz',v.some(p=>p.total&&p.best===p.total)],['🏅','Tour complet','Terminer toutes les maladies',ids.length>0&&ids.every(i=>PROG[i]&&PROG[i].done)],['🔁','Réviseur','Réussir une session de révision',LS.get('rev')==='1']];
+  return `<div class="card"><h2>Mes badges</h2><div class="grid" style="grid-template-columns:repeat(2,1fr)">${B.map(b=>`<div class="note" style="opacity:${b[3]?1:.5};margin:0"><span style="font-size:1.4rem">${b[0]}</span> <strong>${b[1]}</strong><br><span class="sm">${b[3]?'Obtenu !':b[2]}</span></div>`).join('')}</div><button class="s w" onclick="invite()">Inviter des proches sur WhatsApp</button></div>`;
+}
+function wa(t){window.open('https://wa.me/?text='+encodeURIComponent(t),'_blank','noopener')}
+function share(){wa(`J’ai obtenu ${sc}/${Q.length} sur ${D?D.name:'mes révisions'} — Santé Éduc.`+(SHARE_URL?' Essaie aussi : '+SHARE_URL:''))}
+function invite(){if(!SHARE_URL)return toast('Hébergez d’abord l’application pour partager son lien.');wa('Apprends la santé avec Santé Éduc (hypertension, drépanocytose, paludisme) : '+SHARE_URL)}
+function audioBar(){
+  const a=(D&&D.audio)||{},L=[['dioula','Dioula'],['baoule','Baoulé']].filter(l=>a[l[0]]);
+  if(!L.length)return '';
+  return `<div class="note"><strong>Écouter le résumé</strong><div class="row" style="margin-top:.4rem">${L.map(l=>`<button class="s" onclick="playAud('${l[0]}')">🔊 ${l[1]}</button>`).join('')}</div><audio id="aud" controls hidden style="width:100%;margin-top:.5rem"></audio></div>`;
+}
+function playAud(l){const a=$('#aud');a.src=D.audio[l];a.hidden=false;a.play().catch(()=>{})}
 
 // ---------- Constat et sensibilisation ----------
 function constatView(){
@@ -251,23 +286,32 @@ async function delAvis(id){if(!confirm('Supprimer cet avis ?'))return;await sb.f
 // ---------- Admin (accès réel contrôlé par les règles RLS côté serveur) ----------
 async function adminView(sel){
   const {data:cs}=await sb.from('contributions').select('*').eq('status','pending').order('created_at');
+  const {data:st}=await sb.rpc('admin_stats');const {data:bk}=await sb.from('backups').select('id,created_at,note').order('id',{ascending:false}).limit(5);
+  const nm=x=>esc((DIS[x]||{}).name||x);
+  const statHtml=st?`<p class="t"><strong>${st.users}</strong> inscrit(s)</p>${st.diseases.map(x=>`<div class="rev">${nm(x.disease)} : ${x.started} commencé(s), ${x.finished} terminé(s)</div>`).join('')||'<p>Pas encore de progression.</p>'}<h3 style="margin-top:.8rem">Questions les plus ratées</h3>${st.missed.map(m=>`<div class="rev">${esc(m.qtext)}<br><span class="sm">${nm(m.disease)} · ${m.fails}/${m.tries} erreurs (${Math.round(m.fails/m.tries*100)} %)</span></div>`).join('')||'<p>Pas assez de réponses (2 minimum par question).</p>'}`:'<p>Statistiques indisponibles : exécutez supabase-update-v3.sql.</p>';
+  const bkHtml=(bk||[]).map(b=>`<div class="rev">${new Date(b.created_at).toLocaleString('fr-FR')} · ${esc(b.note||'')} <button class="s" style="min-height:30px;padding:.2rem .6rem" onclick="restore(${b.id})">Restaurer</button></div>`).join('')||'<p>Aucune sauvegarde pour l’instant.</p>';
   const ids=Object.keys(DIS),cur=sel||ids[0]||'';
   view(nav()+`<div class="card"><h2>Défi de la semaine</h2><textarea id="ach">${esc(CHAL)}</textarea><button class="w" onclick="saveChal()">Enregistrer le défi</button></div>
   <div class="card"><h2>Contributions à valider (${(cs||[]).length})</h2>${(cs||[]).map(c=>`<div class="rev"><strong>${esc(c.type)}</strong> · ${esc(c.disease)} · ${esc(c.author)}<pre style="white-space:pre-wrap" class="sm">${esc(JSON.stringify(c.payload,null,1))}</pre><div class="row">${c.type==='idee'?'':`<button onclick="approve(${c.id})">Valider</button>`}<button class="d" onclick="reject(${c.id})">${c.type==='idee'?'Classer':'Refuser'}</button></div></div>`).join('')||'<p>Rien en attente.</p>'}</div>
   <div class="card"><h2>Éditer une maladie (JSON)</h2><select id="adis" onchange="adminView(this.value)">${ids.map(i=>`<option value="${esc(i)}" ${i===cur?'selected':''}>${esc(DIS[i].name)}</option>`).join('')}</select>
   <label for="ajs">Contenu</label><textarea id="ajs" style="min-height:260px;font-family:monospace;font-size:.8rem">${esc(cur?JSON.stringify(strip(DIS[cur]),null,1):'')}</textarea>
   <button class="w" onclick="saveDis()">Enregistrer cette maladie</button><button class="d w" onclick="delDis()">Supprimer cette maladie</button></div>
+  <div class="card"><h2>Statistiques</h2>${statHtml}</div>
+  <div class="card"><h2>Audio en langues locales</h2><p>Enregistrez un résumé par une personne qui parle la langue (mp3, m4a, 5 Mo max), pour la maladie choisie plus haut.</p>
+  <label for="alg">Langue</label><select id="alg"><option value="dioula">Dioula</option><option value="baoule">Baoulé</option></select>
+  <label for="aaf">Fichier audio</label><input id="aaf" type="file" accept="audio/*"><button class="w" onclick="upAudio()">Téléverser l’audio</button></div>
+  <div class="card"><h2>Sauvegardes automatiques</h2><p>Une copie est enregistrée avant chaque modification (les 20 dernières sont gardées).</p>${bkHtml}</div>
   <div class="card"><h2>Import / export</h2><p>Importez le fichier JSON exporté de l’ancienne version, ou exportez une sauvegarde.</p><div class="row"><button class="s" onclick="importJson()">Importer</button><button class="s" onclick="exportJson()">Exporter</button></div></div>`);
 }
 const strip=d=>{const c={...d};delete c.id;return c};
-async function saveChal(){const {error}=await sb.from('settings').upsert({key:'challenge',value:$('#ach').value});if(error)return toast('Refusé : êtes-vous admin ?');CHAL=$('#ach').value;toast('Défi enregistré.')}
+async function saveChal(){await backup('avant changement du défi');const {error}=await sb.from('settings').upsert({key:'challenge',value:$('#ach').value});if(error)return toast('Refusé : êtes-vous admin ?');CHAL=$('#ach').value;toast('Défi enregistré.')}
 async function saveDis(){
   const id=$('#adis').value;let data;try{data=JSON.parse($('#ajs').value)}catch(e){return toast('JSON invalide : '+e.message)}
   if(!data.name||!Array.isArray(data.students))return toast('Il faut "name" et "students".');
-  const {error}=await sb.from('diseases').upsert({id,data});if(error)return toast('Refusé : '+error.message);
+  await backup('avant modification de '+id);const {error}=await sb.from('diseases').upsert({id,data});if(error)return toast('Refusé : '+error.message);
   DIS[id]={...data,id};toast('Enregistré.');
 }
-async function delDis(){const id=$('#adis').value;if(!id||!confirm('Supprimer définitivement ?'))return;await sb.from('diseases').delete().eq('id',id);delete DIS[id];adminView()}
+async function delDis(){const id=$('#adis').value;if(!id||!confirm('Supprimer définitivement ?'))return;await backup('avant suppression de '+id);await sb.from('diseases').delete().eq('id',id);delete DIS[id];adminView()}
 async function approve(id){
   const {data:c}=await sb.from('contributions').select('*').eq('id',id).single();
   const d=DIS[c.disease];if(!d)return toast('Maladie introuvable.');
@@ -282,17 +326,41 @@ function exportJson(){
   const o={challenge:CHAL,diseases:Object.fromEntries(Object.entries(DIS).map(([k,v])=>[k,strip(v)]))};
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o,null,2)],{type:'application/json'}));a.download='sante-educ-data.json';a.click();
 }
+async function backup(note){
+  if(!Object.keys(DIS).length)return;
+  const o={challenge:CHAL,diseases:Object.fromEntries(Object.entries(DIS).map(([k,v])=>[k,strip(v)]))};
+  await sb.from('backups').insert({data:o,note});
+  const {data}=await sb.from('backups').select('id').order('id',{ascending:false}).range(20,200);
+  if(data&&data.length)await sb.from('backups').delete().in('id',data.map(x=>x.id));
+}
+async function applyData(o,note){
+  const rows=Object.entries(o.diseases||{}).map(([id,d],i)=>{const {adminUser,adminPassword,id:_i,...x}=d;return{id,data:x,position:i}});
+  if(!rows.length)return toast('Aucune maladie dans ce fichier.');
+  await backup(note);
+  const {error}=await sb.from('diseases').upsert(rows);if(error)return toast('Refusé : '+error.message);
+  if(o.challenge)await sb.from('settings').upsert({key:'challenge',value:o.challenge});
+  await loadContent();toast('Import réussi.');
+}
 function importJson(){
   const inp=document.createElement('input');inp.type='file';inp.accept='.json';
-  inp.onchange=()=>{const r=new FileReader();r.onload=async()=>{
-    try{
-      const o=JSON.parse(r.result),rows=Object.entries(o.diseases||{}).map(([id,d],i)=>{const {adminUser,adminPassword,...x}=d;return{id,data:{...x,id:undefined},position:i}});
-      if(!rows.length)return toast('Aucune maladie dans ce fichier.');
-      const {error}=await sb.from('diseases').upsert(rows);if(error)return toast('Refusé : '+error.message);
-      if(o.challenge)await sb.from('settings').upsert({key:'challenge',value:o.challenge});
-      await loadContent();toast('Import réussi.');adminView();
-    }catch(e){toast('Fichier invalide.')}};r.readAsText(inp.files[0])};
+  inp.onchange=()=>{const r=new FileReader();r.onload=async()=>{let o;try{o=JSON.parse(r.result)}catch(e){return toast('Fichier invalide.')}await applyData(o,'avant import');adminView()};r.readAsText(inp.files[0])};
   inp.click();
+}
+async function restore(id){
+  if(!confirm('Restaurer cette sauvegarde ? Le contenu actuel sera d’abord sauvegardé.'))return;
+  const {data}=await sb.from('backups').select('data').eq('id',id).single();if(!data)return toast('Introuvable.');
+  await applyData(data.data,'avant restauration');adminView();
+}
+async function upAudio(){
+  const id=$('#adis').value,lg=$('#alg').value,f=$('#aaf').files[0];
+  if(!id||!f)return toast('Choisissez une maladie et un fichier.');
+  if(f.size>5242880)return toast('Fichier trop lourd (5 Mo max).');
+  const ext=(f.name.split('.').pop()||'mp3').toLowerCase().replace(/[^a-z0-9]/g,''),path=`${id}-${lg}-${Date.now()}.${ext}`;
+  const up=await sb.storage.from('audio').upload(path,f,{contentType:f.type});if(up.error)return toast('Refusé : '+up.error.message);
+  const url=sb.storage.from('audio').getPublicUrl(path).data.publicUrl;
+  await backup('avant ajout audio');const d=strip(DIS[id]);d.audio={...(d.audio||{}),[lg]:url};
+  const r=await sb.from('diseases').upsert({id,data:d});if(r.error)return toast('Refusé.');
+  DIS[id]={...d,id};toast('Audio ajouté.');adminView(id);
 }
 
 if(SUPABASE_URL.includes('VOTRE-PROJET'))view('<div class="card"><h1>Configuration requise</h1><p class="t">Ouvrez index.html et remplacez SUPABASE_URL et SUPABASE_ANON_KEY par les valeurs de votre projet Supabase (Project Settings, puis API).</p></div>');
