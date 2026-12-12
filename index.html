@@ -121,12 +121,11 @@ async function logout(){await sb.auth.signOut()}
 // ---------- Cadre et navigation ----------
 function nav(){
   const b=(k,l)=>`<button class="${tab===k?'on':''}" onclick="go('${k}')">${l}</button>`;
-  return `<nav>${b('home','Apprendre')}${b('avis','Avis')}${b('contrib','Contribuer')}${P.is_admin?b('admin','Admin'):''}<span class="u">${esc(P.pseudo)}</span><button onclick="logout()">Quitter</button></nav>`;
+  return `<nav>${b('home','Apprendre')}${b('avis','Avis')}${P.is_admin?b('admin','Admin'):''}<span class="u">${esc(P.pseudo)}</span><button onclick="logout()">Quitter</button></nav>`;
 }
 function go(t){tab=t;if(t==='home')D=null;render()}
 function render(){
   if(tab==='avis')return avisView();
-  if(tab==='contrib')return contribView();
   if(tab==='admin'&&P.is_admin)return adminView();
   homeView();
 }
@@ -139,8 +138,8 @@ function homeView(){
 }
 function pickDisease(id){D=DIS[id];LV=null;levelView()}
 function levelView(){
-  const L=['Je ne sais rien','J’en ai entendu parler','J’ai quelques notions','Niveau moyen','Je sais tout'];
-  view(nav()+`<div class="card"><h2>Votre niveau sur ${esc(D.name)}</h2>${L.map((l,i)=>`<button class="opt ${LV===i?'sel':''}" onclick="LV=${i};levelView()">${l}</button>`).join('')}
+  const L=[['Je ne sais rien','Notions de base et glossaire d’abord.'],['J’en ai entendu parler','Cartes essentielles, puis un quiz simple.'],['J’ai quelques notions','Parcours complet, quiz mixte.'],['Niveau moyen','Cartes plus courtes, questions plus fines.'],['Je sais tout','Scénarios, choix multiples et questions ouvertes.']];
+  view(nav()+`<div class="card"><h2>Votre niveau sur ${esc(D.name)}</h2><p>Où en êtes-vous ? Le parcours s’ajuste.</p>${L.map((l,i)=>`<button class="opt ${LV===i?'sel':''}" onclick="LV=${i};levelView()"><strong>${l[0]}</strong><br><span class="sm" style="color:var(--m)">${l[1]}</span></button>`).join('')}
   <button class="w" ${LV===null?'disabled':''} onclick="afterLevel()">Continuer</button><button class="s w" onclick="go('home')">← Retour</button></div>`);
 }
 function afterLevel(){
@@ -248,27 +247,6 @@ async function sendAvis(){
   if(error)return toast('Envoi impossible.');rate=0;toast('Avis publié.');avisView();
 }
 async function delAvis(id){if(!confirm('Supprimer cet avis ?'))return;await sb.from('reviews').delete().eq('id',id);avisView()}
-
-// ---------- Contribution (formulaire guidé) ----------
-function contribView(){
-  const opts=Object.values(DIS).map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
-  view(nav()+`<div class="card"><h2>Contribuer</h2><p>Proposez une flashcard ou une question. Un admin la validera avant publication.</p>
-  <label for="cd">Maladie</label><select id="cd">${opts}</select>
-  <label for="ct">Type</label><select id="ct" onchange="document.getElementById('fq').hidden=this.value!=='quiz';document.getElementById('ff').hidden=this.value!=='flashcard'"><option value="flashcard">Flashcard</option><option value="quiz">Question de quiz</option></select>
-  <div id="ff"><label for="ft">Titre</label><input id="ft" maxlength="80"><label for="fc">Contenu</label><textarea id="fc" maxlength="500"></textarea></div>
-  <div id="fq" hidden><label for="qq">Question</label><input id="qq" maxlength="200">
-  ${[0,1,2,3].map(i=>`<label for="qo${i}">Option ${i+1}</label><input id="qo${i}" maxlength="120">`).join('')}
-  <label for="qc">Bonne réponse</label><select id="qc"><option value="0">Option 1</option><option value="1">Option 2</option><option value="2">Option 3</option><option value="3">Option 4</option></select>
-  <label for="qe">Explication</label><input id="qe" maxlength="300"></div>
-  <button class="w" onclick="sendContrib()">Envoyer pour validation</button></div>`);
-}
-async function sendContrib(){
-  const type=$('#ct').value,disease=$('#cd').value;let payload;
-  if(type==='flashcard'){const title=$('#ft').value.trim(),content=$('#fc').value.trim();if(!title||!content)return toast('Titre et contenu requis.');payload={title,content}}
-  else{const options=[0,1,2,3].map(i=>$('#qo'+i).value.trim()),q=$('#qq').value.trim();if(!q||options.some(o=>!o))return toast('Question et 4 options requises.');payload={q,options,correct:+$('#qc').value,explain:$('#qe').value.trim()}}
-  const {error}=await sb.from('contributions').insert({author:P.pseudo,disease,type,payload});
-  toast(error?'Envoi impossible.':'Envoyé, merci !');if(!error)contribView();
-}
 
 // ---------- Admin (accès réel contrôlé par les règles RLS côté serveur) ----------
 async function adminView(sel){
